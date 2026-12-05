@@ -30,14 +30,11 @@ Benchmarks were conducted allocating **1,000,000 objects** (16 bytes each) acros
 ### 📊 Benchmark Results
 
 ```mermaid
-gantt
-    title Allocation Time for 1M Objects (Lower is Better)
-    dateFormat X
-    axisFormat %s
-    
-    section Benchmarks
-    Standard new/delete (39.52ms) : done, a1, 0, 39.52
-    Arena Allocator (1.56ms)      : active, a2, 0, 1.56
+xychart-beta
+    title "Allocation Time for 1M Objects (ms - Lower is Better)"
+    x-axis ["Standard new/delete", "Arena Allocator"]
+    y-axis "Time (ms)" 0 --> 45
+    bar [39.52, 1.56]
 
 ```
 
