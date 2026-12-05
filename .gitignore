@@ -37,3 +37,7 @@
 # Builds
 *cmake-build-release
 *cmake-build-debug
+build/
+
+# IDE
+.vscode/
