@@ -3,29 +3,29 @@
 ![Language](https://img.shields.io/badge/language-C%2B%2B20-blue.svg)
 ![License](https://img.shields.io/badge/license-MIT-green.svg)
 ![Architecture](https://img.shields.io/badge/architecture-header--only-orange.svg)
+![Sanitizer](https://img.shields.io/badge/ASan-integrated-brightgreen.svg)
 
-A lightweight, **header-only** linear memory allocator designed for **game engines** and **high-performance real-time systems**. It provides **O(1)** allocation time and ensures **CPU cache locality** by keeping objects in contiguous memory blocks.
+A lightweight, **header-only** linear memory allocator designed for **game engines** and **high-performance real-time systems**. It provides **O(1)** allocation time, enforces compile-time type safety via **C++20 concepts**, and integrates **AddressSanitizer (ASan) manual memory poisoning** to catch buffer overflows and use-after-reset bugs during development.
 
-Achieves **~19.4x speedup** compared to standard `new`/`delete` operations by eliminating heap fragmentation and allocation overhead.
+Achieves **~25.3x speedup** compared to standard `new`/`delete` operations by eliminating heap fragmentation and allocation overhead.
 
 ---
-
 ## 🚀 Performance Benchmarks
 
-Benchmarks were conducted allocating **1,000,000 objects** (16 bytes each) in a tight loop.
+Benchmarks were conducted allocating **1,000,000 objects** (16 bytes each) across 10 iterations (after warm-up).
 
 | Allocator Type              | Average Time (ms) | Relative Speed    |
 |:----------------------------|:------------------|:------------------|
-| **Standard `new`/`delete`** | 56.40 ms          | 1x (Baseline)     |
-| **Arena Allocator**         | **2.90 ms**       | **~19.4x Faster** |
+| **Standard `new`/`delete`** | 39.52 ms          | 1x (Baseline)     |
+| **Arena Allocator**         | **1.56 ms**       | **~25.3x Faster** |
 
-*> Tested on [Intel i7-13650HX] with -O3 optimization.*
+*> Tested on Intel i7-13650HX with MSVC Release (`/O2`) optimization.*
 
 ### Why is it faster?
-* **Full Inlining:** Being header-only allows the compiler to aggressively inline critical paths (`Alloc`, `Reset`), removing function call overhead.
-* **Bitwise Alignment:** Uses bitwise `AND` (`&`) operations instead of modulo (`%`) for alignment calculations.
-* **No Kernel Switches:** Allocates one large block upfront; subsequent allocations are just pointer arithmetic (no OS syscalls).
-* **Cache Locality:** Objects are packed contiguously, dramatically reducing CPU cache misses.
+- **Full Inlining:** Being header-only allows the compiler to aggressively inline critical paths (`Alloc`, `Reset`), removing function call overhead.
+- **Bitwise Alignment:** Uses bitwise `AND` (`&`) operations instead of modulo (`%`) for power-of-2 alignment calculations.
+- **No Kernel Switches:** Allocates one large block upfront; subsequent allocations are pure pointer arithmetic (zero OS syscalls).
+- **Cache Locality:** Objects are packed contiguously, dramatically reducing CPU cache misses.
 
 ### 📊 Benchmark Results
 
@@ -36,42 +36,52 @@ gantt
     axisFormat %s
     
     section Benchmarks
-    Standard new/delete (56.40ms) : done, a1, 0, 56.40
-    Arena Allocator (2.90ms)      : active, a2, 0, 2.90
-```  
+    Standard new/delete (39.52ms) : done, a1, 0, 39.52
+    Arena Allocator (1.56ms)      : active, a2, 0, 1.56
+
+```
+
+---
+
 ## 📦 Features
 
-* **Header-Only:** No build steps or linking required. Just include and use.
-* **Fast Core Logic:** Critical path methods are inlined for maximum performance.
-* **Type Safety:** `New<T>(args...)` template wrapper ensures correct object construction.
-* **RAII Compliant:** Automatically manages the lifecycle of the underlying raw memory block.
-* **Move Semantics:** Implements proper ownership transfer (`move constructor/assignment`) to prevent double-free errors.
-* **Memory Safety:** Deleted copy constructors prevent double-free errors; Move semantics implemented for ownership transfer.
+* **Header-Only:** Single-file integration (`include/arena_allocator.h`) with zero external dependencies.
+* **Compile-Time Safety (C++20 Concepts):** Enforces `std::is_trivially_destructible_v<T>` on `New`, `AllocArray`, and `NewArray` at compile time—preventing silent resource leaks from non-trivial RAII types.
+* **AddressSanitizer (ASan) Integration:** Automatically poisons unused regions, alignment padding bytes, and rewound marker ranges (`Reset` / `ResetToMarker`) when compiled with ASan, with **zero overhead** in Release builds.
+* **Rich Allocation API:** Supports raw aligned allocations (`Alloc`), uninitialized arrays (`AllocArray`), and default/parameterized object construction (`New`, `NewArray`).
+* **RAII & Move Semantics:** Safely manages underlying memory ownership (`move constructor/assignment`) while deleting copy operations to prevent double-free bugs.
 
 ---
 
 ## 🔌 Integration
 
 ### Option 1: Direct Include (Easiest)
-1. Copy arena_allocator.h to your project's include folder.
-2. Include it in your code: 
-```c++
+
+1. Copy `include/arena_allocator.h` to your project's include folder.
+2. Include it in your code:
+
+```cpp
 #include "arena_allocator.h"
+
 ```
 
 ### Option 2: CMake (Recommended)
-You can include this library in your CMake project using `add_subdirectory`:
+
+Include this repository in your CMake project using `add_subdirectory`:
 
 ```cmake
-add_library(ArenaAllocator INTERFACE)
-target_include_directories(ArenaAllocator INTERFACE include/)
-target_link_libraries(YourGame PRIVATE ArenaAllocator)
+add_subdirectory(arena-allocator)
+target_link_libraries(YourGame PRIVATE arena_lib)
+
 ```
+
+---
 
 ## 🛠️ Usage
 
 ### 1. Basic Allocation
-```c++
+
+```cpp
 #include "arena_allocator.h"
 
 struct Player {
@@ -83,143 +93,183 @@ int main() {
     // 1. Initialize Arena with 1 MB capacity
     ArenaAllocator arena(1024 * 1024);
 
-    // 2. Allocate objects (Zero overhead)
-    // Objects are placed next to each other in memory
+    // 2. Allocate and construct objects contiguously in memory
     Player* p1 = arena.New<Player>(100, 50);
     Player* p2 = arena.New<Player>(90, 20);
 
-    // 3. Reset (Instant deallocation)
-    // Moves the offset back to 0. Destructors are NOT called.
+    // 3. Reset (O(1) instant deallocation)
+    // Rewinds offset to 0 and re-poisons the buffer under ASan.
     arena.Reset();
     
     return 0;
 }
+
 ```
 
-### 2. Array Allocation
-```c++
-// Allocate contiguous array of 50 integers (Constructors NOT called)
-int* numbers = arena.AllocArray<int>(50);
+### 2. Array Allocation (`AllocArray` vs `NewArray`)
 
-// Safe to use like a normal array
-numbers[0] = 42;
+```cpp
+// Uninitialized raw array (O(1) - constructors NOT called, ideal for buffers)
+int* rawBuffer = arena.AllocArray<int>(50);
+rawBuffer[0] = 42;
+
+// Default-constructed array (calls T() for each element)
+int* zeroedNumbers = arena.NewArray<int>(50);
+
+// Parameterized construction (constructs every element with given arguments)
+Player* squad = arena.NewArray<Player>(4, 100, 0);
+
 ```
 
-### 3. Marker System (Scope-based)
-```c++
-// Save current state
+### 3. Marker System (Scope-Based Rollback)
+
+```cpp
+// Save current position
 auto marker = arena.GetMarker();
 
-// ... Temporary allocations for a specific frame ...
+// ... Temporary allocations for a sub-system ...
+int* tempData = arena.NewArray<int>(256);
 
-// Rollback memory to the marker state (Freeing temp objects)
+// Rollback memory to the marker state (re-poisons rolled-back region under ASan)
 arena.ResetToMarker(marker);
+
 ```
 
 ### 4. Memory Tracking
-```c++
-size_t used = arena.GetUsedMemory();
+
+```cpp
+size_t used  = arena.GetUsedMemory();
 size_t total = arena.GetTotalSize();
-float usage = arena.GetUsageRatio(); // 0.0 to 1.0
+float usage  = arena.GetUsageRatio(); // 0.0f to 1.0f
 
 if (usage > 0.9f) {
-    // Arena is 90% full, consider resetting or resizing
+    // Arena is 90% full
 }
+
 ```
 
+---
+
 ## 🎮 Real-World Use Case: Game Loop
-```c++
+
+```cpp
 class GameEngine {
     ArenaAllocator frameArena;
 
 public:
-    GameEngine() : frameArena(2 * 1024 * 1024) {} // 2MB per frame
+    GameEngine() : frameArena(2 * 1024 * 1024) {} // 2 MB per frame
 
     void UpdateFrame() {
         // 1. Allocate temporary data for this frame
         Particle* particles = frameArena.AllocArray<Particle>(10000);
-        RaycastHit* hits = frameArena.New<RaycastHit>();
+        RaycastHit* hits    = frameArena.New<RaycastHit>();
         
         // ... process frame logic ...
         
         // 2. End of frame: Instant cleanup of ALL frame data
-        // No need to call delete on particles or hits individually.
         frameArena.Reset();
     }
 };
+
 ```
+
+---
 
 ## ✅ When to Use / ❌ When Not to Use
 
-| ✅ Ideal Use Cases                          | ❌ Not Suitable For                           |
-|--------------------------------------------|----------------------------------------------|
-| Per-frame game engine allocations          | Long-lived objects with mixed lifetimes      |
-| Temporary simulation / physics data        | Objects requiring deterministic destruction  |
-| Transient ECS-style data                   | RAII-heavy resource ownership (files, mutex) |
-| Short-lived compiler phases (parsing pass) | Incremental / selective object freeing       |
-| Scratch memory for algorithms              | Streaming buffers with wrap-around logic     |
+| ✅ Ideal Use Cases | ❌ Not Suitable For |
+| --- | --- |
+| Per-frame game engine allocations | Long-lived objects with mixed lifetimes |
+| Temporary simulation / physics data | Objects requiring deterministic destruction |
+| Transient ECS-style data | RAII-heavy resource ownership (files, mutex) |
+| Short-lived compiler phases (parsing pass) | Incremental / selective object freeing |
+| Scratch memory for algorithms | Streaming buffers with wrap-around logic |
 
-## ⚠️ Important Notes
+---
 
-### Object Lifetime & Destructors
+## ⚠️ Compile-Time Safety & Lifetime Rules
 
-- `Reset()` and `ResetToMarker()` **do NOT call destructors**
-- Memory is reclaimed by simply rewinding the internal offset
-- This is a **design decision** for performance
+* `Reset()` and `ResetToMarker()` **do NOT call destructors**—memory is reclaimed by rewinding the internal offset.
+* **Compile-Time Guard:** Because destructors are skipped, `New`, `AllocArray`, and `NewArray` require `std::is_trivially_destructible_v<T>`. Attempting to allocate types with heap-owning destructors (such as `std::string`, `std::vector`, or `std::map`) will cleanly fail at compile time rather than causing silent memory leaks.
+* **Allowed:** `struct Vector3 { float x, y, z; };`
+* **Rejected at Compile Time:** `struct Profile { std::string name; };`
 
-### ⚠️ Critical Warning: RAII Types
-Do **NOT** store types that manage their own memory (like `std::vector`, `std::string`, `std::map`) inside the Arena unless you manually call their destructors.
-- **Good:** `struct Vector3 { float x, y, z; };`
-- **Bad:** `struct Profile { std::string name; };` (The string's internal buffer will leak upon `Reset()`)
-## 🧠 Memory Layout
+
+
+---
+
+## 🧠 Memory Layout & ASan Poisoning
 
 ```text
-[Arena Start] ──────────────────────────────────────> [Arena End]
-│  Object A  │ Pad │   Object B   │  Object C  │ Free Space...
+[Arena Start] ──────────────────────────────────────────────> [Arena End]
+│  Object A  │ Pad │   Object B   │  Object C  │   Unallocated Space   │
+│ (Unpoison) │(Psn)│  (Unpoison)  │ (Unpoison) │      (Poisoned)       │
 ↑            ↑     ↑
 │            │     └─ Next aligned allocation
-│            └─ Padding bytes (for alignment)
+│            └─ Alignment padding (remains poisoned under ASan)
 └─ Base address
+
 ```
 
+When compiled with `-DENABLE_ASAN=ON`, AddressSanitizer immediately catches:
+
+* **Buffer overflows** into adjacent alignment padding or unallocated space.
+* **Use-after-reset** reads/writes on memory rewound via `Reset()` or `ResetToMarker()`.
+
+---
+
 ## 🔨 Build & Test
-This project uses CMake. Ensure you have CMake and a C++20 compatible compiler installed.
+
+This project uses CMake (3.16+) and requires a C++20 compatible compiler.
+
 ```bash
 # Clone the repository
 git clone https://github.com/FurkanKirat/arena-allocator.git
 cd arena-allocator
 
-# Create build directory
-mkdir build && cd build
+# 1. Build and run unit tests with AddressSanitizer enabled
+cmake -B build/asan -DENABLE_ASAN=ON
+cmake --build build/asan --config Debug
+./build/asan/tests/Debug/unit_tests.exe      # Windows (MSVC)
+# ./build/asan/tests/unit_tests              # Linux / macOS
 
-# Configure and Build (Release mode is recommended for benchmarks)
-cmake -DCMAKE_BUILD_TYPE=Release ..
-make
+# 2. Build and run benchmarks in Release mode
+cmake -B build/release
+cmake --build build/release --config Release
+./build/release/benchmarks/Release/benchmark.exe  # Windows (MSVC)
+# ./build/release/benchmarks/benchmark            # Linux / macOS
 
-# Run Tests
-./tests/unit_tests
-
-# Run Benchmarks
-./benchmarks/benchmark_main
 ```
 
+*(Tip: If your IDE supports `CMakePresets.json`, you can select the `debug`, `release`, or `asan` presets directly.)*
+
+---
+
 ## 📚 API Reference
-| Method                | Description                                       |
-|:----------------------|:--------------------------------------------------|
-| **New<T>(args...)**   | Construct object in-place with perfect forwarding |
-| Alloc(size, align)    | Allocate raw aligned memory                       |
-| AllocArray<T>(count)  | Allocate array (Constructors NOT called)          |
-| Reset()               | Clear entire arena in O(1)                        |
-| GetMarker()           | Save current allocation position                  |
-| ResetToMarker(marker) | Rewind to previously saved position               |
-| GetUsageRatio()       | Get memory usage as float (0.0 to 1.0)            |
+
+| Method | Description |
+| --- | --- |
+| `Alloc(size, align)` | Allocate raw aligned memory (`align` must be power of 2) |
+| `New<T>(args...)` | Construct a trivially destructible object in-place |
+| `AllocArray<T>(count)` | Allocate uninitialized contiguous array in O(1) |
+| `NewArray<T>(count)` | Allocate and default-construct array elements |
+| `NewArray<T>(count, args...)` | Allocate and construct array elements with arguments |
+| `Reset()` | Clear entire arena in O(1) |
+| `GetMarker()` | Save current allocation offset |
+| `ResetToMarker(marker)` | Rewind to a previously saved marker |
+| `GetUsedMemory()` | Get currently used bytes |
+| `GetTotalSize()` | Get total arena capacity in bytes |
+| `GetUsageRatio()` | Get memory usage ratio as float (`0.0f` to `1.0f`) |
+
+---
 
 ## 📄 License
-This project is licensed under the MIT License - see the LICENSE file for details.
+
+This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
 
 ## 🙏 Acknowledgments
+
 Inspired by memory management techniques from:
 
-**Game Engines: Unity (ECS), Unreal Engine**
-
-**Performance Engineering: Casey Muratori, Mike Acton (Data-Oriented Design)**
+* **Game Engines:** Unity (ECS), Unreal Engine
+* **Performance Engineering:** Casey Muratori, Mike Acton (Data-Oriented Design)
