@@ -5,6 +5,27 @@
 #include <cstddef>
 #include <utility>
 #include <new>
+#include <cassert>
+#include <type_traits>
+#include <cstdint>
+#include <cstdlib>
+
+#if defined(__has_feature)
+#  if __has_feature(address_sanitizer)
+#    define ARENA_ASAN_ENABLED 1
+#  endif
+#elif defined(__SANITIZE_ADDRESS__)
+#  define ARENA_ASAN_ENABLED 1
+#endif
+
+#ifdef ARENA_ASAN_ENABLED
+#  include <sanitizer/asan_interface.h>
+#  define ARENA_POISON(addr, size)   ASAN_POISON_MEMORY_REGION((addr), (size))
+#  define ARENA_UNPOISON(addr, size) ASAN_UNPOISON_MEMORY_REGION((addr), (size))
+#else
+#  define ARENA_POISON(addr, size)   ((void)(addr), (void)(size))
+#  define ARENA_UNPOISON(addr, size) ((void)(addr), (void)(size))
+#endif
 
 /**
  * @brief Fast linear allocator for temporary allocations
@@ -15,18 +36,24 @@ public:
 
     // Constructor
     explicit ArenaAllocator(const size_t sizeInBytes) {
+        assert(sizeInBytes > 0 && "Arena size must be greater than 0!");
         // Allocating raw memory block. static_cast is necessary because malloc returns void*.
         m_memoryBlock = static_cast<std::byte *>(malloc(sizeInBytes));
         m_totalSize = sizeInBytes;
 
         // Ideally, we could verify allocation success here (check for nullptr).
         if (!m_memoryBlock) throw std::bad_alloc();
+        
+        ARENA_POISON(m_memoryBlock, m_totalSize);
     }
 
     // Destructor
     ~ArenaAllocator() {
         // RAII Principle: The arena owns the memory, so it must release it upon destruction.
-        free(m_memoryBlock);
+        if (m_memoryBlock) {
+            ARENA_UNPOISON(m_memoryBlock, m_totalSize);
+            free(m_memoryBlock);
+        }
     }
 
     // Deleted copy constructor
@@ -49,7 +76,10 @@ public:
     // Assign operator
     ArenaAllocator &operator=(ArenaAllocator &&other) noexcept {
         if (this != &other) {
-            free(m_memoryBlock);
+            if (m_memoryBlock) {
+                ARENA_UNPOISON(m_memoryBlock, m_totalSize);
+                free(m_memoryBlock);
+            }
             this->m_memoryBlock = other.m_memoryBlock;
             this->m_totalSize = other.m_totalSize;
             this->m_offset = other.m_offset;
@@ -70,6 +100,12 @@ public:
      * @return Allocated memory, or nullptr if out of space
      */
     [[nodiscard]] void* Alloc(const size_t size, const size_t align = alignof(max_align_t)) {
+        assert((align > 0) && ((align & (align - 1)) == 0) && "Alignment must be a power of 2!");
+
+        if (size == 0) {
+            return nullptr;
+        }
+        
         const uintptr_t currentPtr = reinterpret_cast<uintptr_t>(m_memoryBlock) + m_offset;
 
         // Optimization: Using bitwise AND (&) for alignment calculation is significantly
@@ -82,6 +118,10 @@ public:
         }
 
         const uintptr_t nextAddress = currentPtr + padding;
+
+        void* result = reinterpret_cast<void*>(nextAddress);
+        ARENA_UNPOISON(result, size);
+
         m_offset += padding + size;
         return reinterpret_cast<void*>(nextAddress);
     }
@@ -89,6 +129,7 @@ public:
     /** @brief Resets arena to empty state (does not call destructors) */
     void Reset() {
         m_offset = 0;
+        ARENA_POISON(m_memoryBlock, m_totalSize);
     }
 
     /**
@@ -114,6 +155,34 @@ public:
         return static_cast<T*>(Alloc(sizeof(T) * count, alignof(T)));
     }
 
+    template <typename T>
+    requires std::is_trivially_destructible_v<T> && std::is_default_constructible_v<T>
+    [[nodiscard]] T* NewArray(const size_t count) {
+        T* arr = AllocArray<T>(count);
+        if (!arr) {
+            return nullptr;
+        }
+
+        for (size_t i = 0; i < count; ++i) {
+            new (&arr[i]) T();
+        }
+        return arr;
+    }
+
+    template <typename T, typename... Args>
+    requires std::is_trivially_destructible_v<T> && std::is_constructible_v<T, Args&...>
+    [[nodiscard]] T* NewArray(const size_t count, Args&&... args) {
+        T* arr = AllocArray<T>(count);
+        if (!arr) {
+            return nullptr;
+        }
+
+        for (size_t i = 0; i < count; ++i) {
+            new (&arr[i]) T(args...);
+        }
+        return arr;
+    }
+
     [[nodiscard]] size_t GetUsedMemory() const {
         return m_offset;
     }
@@ -135,7 +204,11 @@ public:
 
     /** @brief Resets arena to a previously saved marker */
     void ResetToMarker(const Marker marker) {
-        m_offset = marker;
+        assert(marker <= m_offset && "Cannot reset to a marker ahead of current offset!");
+        if (marker < m_offset) {
+            ARENA_POISON(m_memoryBlock + marker, m_offset - marker);
+            m_offset = marker;
+        }
     }
 
 private:
