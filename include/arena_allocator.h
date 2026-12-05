@@ -9,6 +9,7 @@
 #include <type_traits>
 #include <cstdint>
 #include <cstdlib>
+#include <limits>
 
 #if defined(__has_feature)
 #  if __has_feature(address_sanitizer)
@@ -32,6 +33,12 @@
  * @warning Not thread-safe. Destructors are not called on Reset().
  */
 class ArenaAllocator {
+    #ifdef ARENA_ASAN_ENABLED
+    static constexpr size_t kRedzone = 16;
+#else
+    static constexpr size_t kRedzone = 0;   // There is no cost in the release phase.
+#endif
+
 public:
 
     // Constructor
@@ -100,7 +107,10 @@ public:
      * @return Allocated memory, or nullptr if out of space
      */
     [[nodiscard]] void* Alloc(const size_t size, const size_t align = alignof(max_align_t)) {
-        assert((align > 0) && ((align & (align - 1)) == 0) && "Alignment must be a power of 2!");
+        if (align == 0 || (align & (align - 1)) != 0) {
+            return nullptr;   // invalid alignment
+        }
+    
 
         if (size == 0) {
             return nullptr;
@@ -113,16 +123,16 @@ public:
         uintptr_t offset = currentPtr & (align - 1);
         uintptr_t padding = (offset == 0) ? 0 : (align - offset);
 
-        if (m_offset + padding + size > m_totalSize) {
+        if (m_totalSize < size || m_offset + padding + kRedzone > m_totalSize - size) {
             return nullptr;
         }
 
         const uintptr_t nextAddress = currentPtr + padding;
-
+        
         void* result = reinterpret_cast<void*>(nextAddress);
         ARENA_UNPOISON(result, size);
 
-        m_offset += padding + size;
+        m_offset += padding + size + kRedzone;
         return reinterpret_cast<void*>(nextAddress);
     }
 
@@ -152,6 +162,7 @@ public:
     template <typename T>
     requires std::is_trivially_destructible_v<T>
     [[nodiscard]] T* AllocArray(const size_t count) {
+        if (count > std::numeric_limits<size_t>::max() / sizeof(T)) return nullptr;
         return static_cast<T*>(Alloc(sizeof(T) * count, alignof(T)));
     }
 

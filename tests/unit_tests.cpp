@@ -1,6 +1,7 @@
 #include <cstdlib>
 #include <iostream>
 #include "arena_allocator.h"
+#include <limits>
 
 #if defined(__has_feature)
 #  if __has_feature(address_sanitizer)
@@ -109,6 +110,7 @@ void TestTriviallyDestructibleConstraint() {
 
     TEST_ASSERT(true, "Compile-time trivially destructible constraints verified");
 }
+
 void TestAsanPoisoning() {
 #ifdef TEST_ASAN_ENABLED
     auto arena = ArenaAllocator(256);
@@ -143,6 +145,33 @@ void TestAsanPoisoning() {
 #endif
 }
 
+void TestOverflowAlloc(){
+    auto arena = ArenaAllocator(256);
+    (void)arena.Alloc(8, 8); //m_offset must be greater than 0; otherwise, the total will not overflow.
+    const size_t before = arena.GetUsedMemory();
+    void* huge = arena.Alloc(std::numeric_limits<size_t>::max() - 4);
+
+    TEST_ASSERT(arena.GetUsedMemory() == before , "Overflow must not use any memory at Alloc");
+    TEST_ASSERT(huge == nullptr, "Overflow must not return a valid pointer at Alloc");
+}
+
+void TestOverflowAllocArray(){
+    auto arena = ArenaAllocator(256);
+
+    // 8 * count overflows and wraps back to 8: sizeof(T) must be > 1
+    void* huge = arena.AllocArray<uint64_t>(std::numeric_limits<size_t>::max()/8 + 2);
+
+    TEST_ASSERT(arena.GetUsedMemory() == 0, "Overflow must not use any memory at AllocArray");
+    TEST_ASSERT(huge == nullptr, "Overflow must not return a valid pointer at AllocArray");
+}
+
+void TestInvalidAlignment() {
+    ArenaAllocator arena(256);
+    TEST_ASSERT(arena.Alloc(8, 12) == nullptr, "Non power-of-2 alignment must be rejected");
+    TEST_ASSERT(arena.Alloc(8, 0) == nullptr, "Zero alignment must be rejected");
+    TEST_ASSERT(arena.GetUsedMemory() == 0, "Rejected alignment must not use memory");
+}
+
 int main() {
     std::cout << "Running Unit Tests...\n";
 
@@ -152,6 +181,9 @@ int main() {
     TestArrayAllocation();
     TestTriviallyDestructibleConstraint();
     TestAsanPoisoning();
+    TestOverflowAlloc();
+    TestOverflowAllocArray();
+    TestInvalidAlignment();
 
     if (g_failedTests > 0) {
         std::cerr << g_failedTests << " test assertion(s) FAILED!\n";
