@@ -1,0 +1,73 @@
+name: C++20 Build & ASan Tests
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+
+jobs:
+  build-and-test:
+    name: ${{ matrix.os }} (${{ matrix.compiler }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            compiler: g++
+            cc: gcc
+            cxx: g++
+            is_windows: false
+          - os: ubuntu-latest
+            compiler: clang++
+            cc: clang
+            cxx: clang++
+            is_windows: false
+          - os: windows-latest
+            compiler: msvc
+            is_windows: true
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup MSVC Developer Environment
+        if: matrix.is_windows
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Configure & Build (Debug + ASan)
+        env:
+          CC: ${{ matrix.cc }}
+          CXX: ${{ matrix.cxx }}
+        run: |
+          cmake -B build/asan -DCMAKE_BUILD_TYPE=Debug -DENABLE_ASAN=ON
+          cmake --build build/asan --config Debug
+
+      - name: Run Unit Tests (with ASan)
+        run: |
+          if [ "${{ matrix.is_windows }}" = "true" ]; then
+            ./build/asan/tests/Debug/unit_tests.exe
+          else
+            ./build/asan/tests/unit_tests
+          fi
+        shell: bash
+
+      - name: Configure & Build (Release)
+        env:
+          CC: ${{ matrix.cc }}
+          CXX: ${{ matrix.cxx }}
+        run: |
+          cmake -B build/release -DCMAKE_BUILD_TYPE=Release -DENABLE_ASAN=OFF
+          cmake --build build/release --config Release
+
+      - name: Smoke Test Release Executables
+        run: |
+          if [ "${{ matrix.is_windows }}" = "true" ]; then
+            ./build/release/tests/Release/unit_tests.exe
+            ./build/release/examples/Release/basic_usage.exe
+          else
+            ./build/release/tests/unit_tests
+            ./build/release/examples/basic_usage
+          fi
+        shell: bash
