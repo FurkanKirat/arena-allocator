@@ -96,6 +96,7 @@ public:
     * @return Pointer to constructed object, or nullptr if out of space
     */
     template <typename T, typename... Args>
+    requires std::is_trivially_destructible_v<T>
     [[nodiscard]] T* New(Args&&... args) {
         void* mem = Alloc(sizeof(T), alignof(T));
         if (!mem)
@@ -108,6 +109,7 @@ public:
     * @brief Allocates array of objects (constructors NOT called)
     */
     template <typename T>
+    requires std::is_trivially_destructible_v<T>
     [[nodiscard]] T* AllocArray(const size_t count) {
         return static_cast<T*>(Alloc(sizeof(T) * count, alignof(T)));
     }

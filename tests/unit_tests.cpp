@@ -65,22 +65,35 @@ void TestArrayAllocation() {
     TEST_ASSERT(addr1 - addr0 == sizeof(int), "Array elements must be contiguous");
 }
 
-struct TestObj {
-    bool* isDestructed;
-    explicit TestObj(bool* flag) : isDestructed(flag) { *isDestructed = false; }
-    ~TestObj() { *isDestructed = true; }
+// Compile-time constraint verification using C++20 concepts
+struct TrivialObj {
+    int x;
+    float y;
 };
 
-void TestNoDestructorCallOnReset() {
-    ArenaAllocator arena(1024);
-    // Test Case: Verify awareness that Arena::Reset() does NOT call destructors.
-    // In arena-based systems, objects are typically PODs or destructed manually.
-    bool isDestructed = false;
+struct NonTrivialObj {
+    ~NonTrivialObj() {} // Custom destructor
+};
 
-    TestObj* obj = arena.New<TestObj>(&isDestructed);
-    arena.Reset();
+template <typename T>
+concept CanNewInArena = requires(ArenaAllocator& a) {
+    a.New<T>();
+};
 
-    TEST_ASSERT(isDestructed == false, "Arena reset should NOT call destructors automatically");
+template <typename T>
+concept CanAllocArrayInArena = requires(ArenaAllocator& a) {
+    a.AllocArray<T>(1);
+};
+
+void TestTriviallyDestructibleConstraint() {
+    static_assert(CanNewInArena<TrivialObj>, "Trivial types must be allowed in New<T>");
+    static_assert(CanAllocArrayInArena<TrivialObj>, "Trivial types must be allowed in AllocArray<T>");
+
+    static_assert(!CanNewInArena<NonTrivialObj>, "Non-trivial types must be rejected in New<T>");
+    static_assert(!CanNewInArena<std::string>, "std::string must be rejected in New<T>");
+    static_assert(!CanAllocArrayInArena<std::string>, "std::string must be rejected in AllocArray<T>");
+
+    TEST_ASSERT(true, "Compile-time trivially destructible constraints verified");
 }
 
 int main() {
@@ -90,7 +103,7 @@ int main() {
     TestOutOfMemory();
     TestReset();
     TestArrayAllocation();
-    TestNoDestructorCallOnReset();
+    TestTriviallyDestructibleConstraint();
 
     std::cout << "All Tests Passed!\n";
     return 0;
