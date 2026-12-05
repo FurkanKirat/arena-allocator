@@ -2,6 +2,18 @@
 #include <iostream>
 #include "arena_allocator.h"
 
+#if defined(__has_feature)
+#  if __has_feature(address_sanitizer)
+#    define TEST_ASAN_ENABLED 1
+#  endif
+#elif defined(__SANITIZE_ADDRESS__)
+#  define TEST_ASAN_ENABLED 1
+#endif
+
+#ifdef TEST_ASAN_ENABLED
+#  include <sanitizer/asan_interface.h>
+#endif
+
 #define TEST_ASSERT(cond,msg) \
     if (!(cond)) { \
         std::cerr << "[FAIL] " << msg << " in " << __FILE__ << ":" << __LINE__ << "\n"; \
@@ -95,6 +107,39 @@ void TestTriviallyDestructibleConstraint() {
 
     TEST_ASSERT(true, "Compile-time trivially destructible constraints verified");
 }
+void TestAsanPoisoning() {
+#ifdef TEST_ASAN_ENABLED
+    auto arena = ArenaAllocator(256);
+
+    char* c = arena.New<char>('A');
+    TEST_ASSERT(!__asan_address_is_poisoned(c), "Char address must not be poisoned");
+    TEST_ASSERT(__asan_address_is_poisoned(c + 1), "Padding after char must remain poisoned");
+
+    double* d = arena.New<double>(3.14);
+    TEST_ASSERT(!__asan_address_is_poisoned(d), "Double address must not be poisoned");
+    TEST_ASSERT(__asan_address_is_poisoned(reinterpret_cast<char*>(d) + sizeof(double)), "Byte after double must be poisoned");
+
+    auto marker = arena.GetMarker();
+    int* arr = arena.NewArray<int>(5, 1);
+    TEST_ASSERT(!__asan_address_is_poisoned(arr), "Array must not be poisoned after allocation");
+
+    arena.ResetToMarker(marker);
+    TEST_ASSERT(__asan_address_is_poisoned(arr), "Marker reset must poison rolled-back array");
+    TEST_ASSERT(!__asan_address_is_poisoned(c), "Char before marker must stay unpoisoned");
+    TEST_ASSERT(!__asan_address_is_poisoned(d), "Double before marker must stay unpoisoned");
+
+    arena.Reset();
+    TEST_ASSERT(__asan_address_is_poisoned(c), "Full reset must poison char");
+    TEST_ASSERT(__asan_address_is_poisoned(d), "Full reset must poison double");
+
+    // After a reset, a new int is placed within the 0–3 range; the 0th byte (c) is cleared, but the 8th byte (d) remains "poisoned"!    
+    int* i = arena.New<int>(99);
+    TEST_ASSERT(!__asan_address_is_poisoned(i), "New allocation after reset must not be poisoned");
+    TEST_ASSERT(__asan_address_is_poisoned(d), "Old double address beyond new int must remain poisoned");
+#else
+    std::cout << "[SKIP] ASan is not enabled\n";
+#endif
+}
 
 int main() {
     std::cout << "Running Unit Tests...\n";
@@ -104,6 +149,7 @@ int main() {
     TestReset();
     TestArrayAllocation();
     TestTriviallyDestructibleConstraint();
+    TestAsanPoisoning();
 
     std::cout << "All Tests Passed!\n";
     return 0;
