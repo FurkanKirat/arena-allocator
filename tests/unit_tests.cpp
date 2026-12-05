@@ -14,6 +14,8 @@
 #  include <sanitizer/asan_interface.h>
 #endif
 
+int g_failedTests = 0;
+
 #define TEST_ASSERT(cond,msg) \
     if (!(cond)) { \
         std::cerr << "[FAIL] " << msg << " in " << __FILE__ << ":" << __LINE__ << "\n"; \
@@ -150,6 +152,11 @@ int main() {
     TestArrayAllocation();
     TestTriviallyDestructibleConstraint();
     TestAsanPoisoning();
+
+    if (g_failedTests > 0) {
+        std::cerr << g_failedTests << " test assertion(s) FAILED!\n";
+        return 1;
+    }
 
     std::cout << "All Tests Passed!\n";
     return 0;

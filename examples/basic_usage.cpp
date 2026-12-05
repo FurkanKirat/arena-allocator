@@ -14,7 +14,7 @@ int main() {
     std::cout << "--- Arena Allocator Demo ---\n";
 
     // Create arena (1KB)
-    ArenaAllocator arena = ArenaAllocator(1024);
+    ArenaAllocator arena(1024);
 
     // Create objects
     Player* p1 = arena.New<Player>(100, 50, 1);
