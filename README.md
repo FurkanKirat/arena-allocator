@@ -4,12 +4,14 @@
 ![License](https://img.shields.io/badge/license-MIT-green.svg)
 ![Architecture](https://img.shields.io/badge/architecture-header--only-orange.svg)
 ![Sanitizer](https://img.shields.io/badge/ASan-integrated-brightgreen.svg)
+![CI](https://github.com/FurkanKirat/arena-allocator/actions/workflows/ci.yml/badge.svg)
 
 A lightweight, **header-only** linear memory allocator designed for **game engines** and **high-performance real-time systems**. It provides **O(1)** allocation time, enforces compile-time type safety via **C++20 concepts**, and integrates **AddressSanitizer (ASan) manual memory poisoning** to catch buffer overflows and use-after-reset bugs during development.
 
 Achieves **~25.3x speedup** compared to standard `new`/`delete` operations by eliminating heap fragmentation and allocation overhead.
 
 ---
+
 ## 🚀 Performance Benchmarks
 
 Benchmarks were conducted allocating **1,000,000 objects** (16 bytes each) across 10 iterations (after warm-up).
@@ -35,18 +37,17 @@ xychart-beta
     x-axis ["Standard new/delete", "Arena Allocator"]
     y-axis "Time (ms)" 0 --> 45
     bar [39.52, 1.56]
-
 ```
 
 ---
 
 ## 📦 Features
 
-* **Header-Only:** Single-file integration (`include/arena_allocator.h`) with zero external dependencies.
-* **Compile-Time Safety (C++20 Concepts):** Enforces `std::is_trivially_destructible_v<T>` on `New`, `AllocArray`, and `NewArray` at compile time—preventing silent resource leaks from non-trivial RAII types.
-* **AddressSanitizer (ASan) Integration:** Automatically poisons unused regions, alignment padding bytes, and rewound marker ranges (`Reset` / `ResetToMarker`) when compiled with ASan, with **zero overhead** in Release builds.
-* **Rich Allocation API:** Supports raw aligned allocations (`Alloc`), uninitialized arrays (`AllocArray`), and default/parameterized object construction (`New`, `NewArray`).
-* **RAII & Move Semantics:** Safely manages underlying memory ownership (`move constructor/assignment`) while deleting copy operations to prevent double-free bugs.
+- **Header-Only:** Single-file integration (`include/arena_allocator.h`) with zero external dependencies.
+- **Compile-Time Safety (C++20 Concepts):** Enforces `std::is_trivially_destructible_v<T>` on `New`, `AllocArray`, and `NewArray` at compile time—preventing silent resource leaks from non-trivial RAII types.
+- **AddressSanitizer (ASan) Integration:** Automatically poisons unused regions, alignment padding bytes, and rewound marker ranges (`Reset` / `ResetToMarker`) when compiled with ASan, with **zero overhead** in Release builds.
+- **Rich Allocation API:** Supports raw aligned allocations (`Alloc`), uninitialized arrays (`AllocArray`), and default/parameterized object construction (`New`, `NewArray`).
+- **RAII & Move Semantics:** Safely manages underlying memory ownership (`move constructor/assignment`) while deleting copy operations to prevent double-free bugs.
 
 ---
 
@@ -59,7 +60,6 @@ xychart-beta
 
 ```cpp
 #include "arena_allocator.h"
-
 ```
 
 ### Option 2: CMake (Recommended)
@@ -69,7 +69,6 @@ Include this repository in your CMake project using `add_subdirectory`:
 ```cmake
 add_subdirectory(arena-allocator)
 target_link_libraries(YourGame PRIVATE arena_lib)
-
 ```
 
 ---
@@ -100,7 +99,6 @@ int main() {
     
     return 0;
 }
-
 ```
 
 ### 2. Array Allocation (`AllocArray` vs `NewArray`)
@@ -115,7 +113,6 @@ int* zeroedNumbers = arena.NewArray<int>(50);
 
 // Parameterized construction (constructs every element with given arguments)
 Player* squad = arena.NewArray<Player>(4, 100, 0);
-
 ```
 
 ### 3. Marker System (Scope-Based Rollback)
@@ -129,7 +126,6 @@ int* tempData = arena.NewArray<int>(256);
 
 // Rollback memory to the marker state (re-poisons rolled-back region under ASan)
 arena.ResetToMarker(marker);
-
 ```
 
 ### 4. Memory Tracking
@@ -142,7 +138,6 @@ float usage  = arena.GetUsageRatio(); // 0.0f to 1.0f
 if (usage > 0.9f) {
     // Arena is 90% full
 }
-
 ```
 
 ---
@@ -167,7 +162,6 @@ public:
         frameArena.Reset();
     }
 };
-
 ```
 
 ---
@@ -186,12 +180,10 @@ public:
 
 ## ⚠️ Compile-Time Safety & Lifetime Rules
 
-* `Reset()` and `ResetToMarker()` **do NOT call destructors**—memory is reclaimed by rewinding the internal offset.
-* **Compile-Time Guard:** Because destructors are skipped, `New`, `AllocArray`, and `NewArray` require `std::is_trivially_destructible_v<T>`. Attempting to allocate types with heap-owning destructors (such as `std::string`, `std::vector`, or `std::map`) will cleanly fail at compile time rather than causing silent memory leaks.
-* **Allowed:** `struct Vector3 { float x, y, z; };`
-* **Rejected at Compile Time:** `struct Profile { std::string name; };`
-
-
+- `Reset()` and `ResetToMarker()` **do NOT call destructors**—memory is reclaimed by rewinding the internal offset.
+- **Compile-Time Guard:** Because destructors are skipped, `New`, `AllocArray`, and `NewArray` require `std::is_trivially_destructible_v<T>`. Attempting to allocate types with heap-owning destructors (such as `std::string`, `std::vector`, or `std::map`) will cleanly fail at compile time rather than causing silent memory leaks.
+- **Allowed:** `struct Vector3 { float x, y, z; };`
+- **Rejected at Compile Time:** `struct Profile { std::string name; };`
 
 ---
 
@@ -205,40 +197,52 @@ public:
 │            │     └─ Next aligned allocation
 │            └─ Alignment padding (remains poisoned under ASan)
 └─ Base address
-
 ```
 
 When compiled with `-DENABLE_ASAN=ON`, AddressSanitizer immediately catches:
 
-* **Buffer overflows** into adjacent alignment padding or unallocated space.
-* **Use-after-reset** reads/writes on memory rewound via `Reset()` or `ResetToMarker()`.
+- **Buffer overflows** into adjacent alignment padding or unallocated space.
+- **Use-after-reset** reads/writes on memory rewound via `Reset()` or `ResetToMarker()`.
+
+### Known limitations (ASan mode)
+- Redzones add 16 bytes per allocation; capacity and `GetUsedMemory()` differ from Release builds.
+- Use-after-reset is only caught until the memory is handed out again: a stale pointer into a
+  re-allocated region looks valid (detecting that would need generation-checked handles).
 
 ---
 
+
 ## 🔨 Build & Test
 
-This project uses CMake (3.16+) and requires a C++20 compatible compiler.
+### Prerequisites
+- **Compiler:** C++20 compatible compiler (GCC 10+, Clang 11+, AppleClang 13+, or MSVC 19.28+)
+- **Build System:** CMake 3.21+
+- **AddressSanitizer (Optional):** Included with GCC/Clang. On Windows, ensure the **C++ AddressSanitizer** component is installed via the Visual Studio Installer.
+
+### Running Unit & ASan Tests
 
 ```bash
 # Clone the repository
 git clone https://github.com/FurkanKirat/arena-allocator.git
 cd arena-allocator
 
-# 1. Build and run unit tests with AddressSanitizer enabled
-cmake -B build/asan -DENABLE_ASAN=ON
-cmake --build build/asan --config Debug
-./build/asan/tests/Debug/unit_tests.exe      # Windows (MSVC)
-# ./build/asan/tests/unit_tests              # Linux / macOS
-
-# 2. Build and run benchmarks in Release mode
-cmake -B build/release
-cmake --build build/release --config Release
-./build/release/benchmarks/Release/benchmark.exe  # Windows (MSVC)
-# ./build/release/benchmarks/benchmark            # Linux / macOS
-
+# Configure, build, and run tests with AddressSanitizer enabled
+cmake --preset asan
+cmake --build --preset asan
+ctest --test-dir build/asan -C Debug --output-on-failure
 ```
 
-*(Tip: If your IDE supports `CMakePresets.json`, you can select the `debug`, `release`, or `asan` presets directly.)*
+*(Note: `ctest` executes both the functional test suite (`unit_tests`) and a negative ASan death test (`asan_detects_neighbor_overflow`) verifying that writes into poisoned alignment padding trigger `AddressSanitizer: use-after-poison`.)*
+
+### Running Release Benchmarks
+
+```bash
+cmake --preset release
+cmake --build --preset release
+
+./build/release/benchmarks/Release/benchmark.exe  # Windows (MSVC)
+./build/release/benchmarks/benchmark            # Linux / macOS
+```
 
 ---
 
@@ -268,5 +272,5 @@ This project is licensed under the MIT License - see the [LICENSE](LICENSE) file
 
 Inspired by memory management techniques from:
 
-* **Game Engines:** Unity (ECS), Unreal Engine
-* **Performance Engineering:** Casey Muratori, Mike Acton (Data-Oriented Design)
+- **Game Engines:** Unity (ECS), Unreal Engine
+- **Performance Engineering:** Casey Muratori, Mike Acton (Data-Oriented Design)
